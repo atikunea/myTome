@@ -41,8 +41,9 @@ export interface BackupTransport {
 
   /**
    * Writes one whole-library backup into the chosen folder and prunes older
-   * automatic exports until `keep` of them remain. Rejects when no folder has
-   * been chosen.
+   * automatic exports until `keep` of them remain — unless `prune` is false,
+   * which is the shrink guard in `autoExport.ts` holding every older file.
+   * Rejects when no folder has been chosen.
    */
-  write(request: { data: Blob; keep: number }): Promise<AutoExportWrite>;
+  write(request: { data: Blob; keep: number; prune: boolean }): Promise<AutoExportWrite>;
 }

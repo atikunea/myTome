@@ -89,6 +89,8 @@ most of its state is:
 | changing a tome, back-dating `lastExportAt`, reloading | one new file |
 | seeding older auto-named files and lowering "files to keep" | the oldest automatic files removed, down to the count |
 | a hand-saved `myTome-backup-<date>.json` (no time) in the same folder | **never** deleted, whatever the retention |
+| deleting most of the library, then a scheduled export and "Back up now" | each writes a file and deletes none; `state.baselineSize` stays put, `heldSince` is set, and `/backup` shows the warning |
+| "I removed them", then the next export | the warning clears, and that export prunes back down to the count |
 | moving the folder away, then "Back up now" | a sentence, not an `errno`, and the schedule paused |
 | putting the folder back, then "Back up now" | writes, and the error clears |
 | "Stop" | the card goes back to "Choose a folder…", and every file already written is still there |

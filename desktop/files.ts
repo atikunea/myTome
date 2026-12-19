@@ -92,7 +92,8 @@ export const open = async (options: {
  * **Retention keeps the newest N and removes the rest** — the only place this
  * app deletes a file. It sorts by name rather than by mtime because the name
  * carries the time it was written, and a copied or restored folder can arrive
- * with every mtime identical.
+ * with every mtime identical. A write marked `prune: false` deletes nothing;
+ * that is the renderer's shrink guard, explained in `src/services/autoExport.ts`.
  */
 
 /** Where the chosen folder is remembered, beside the Drive token. */
@@ -170,6 +171,7 @@ export const forgetFolder = async (): Promise<void> => {
 export const write = async (request: {
   bytes: Uint8Array;
   keep: number;
+  prune?: boolean;
 }): Promise<{ fileName: string; pruned: number }> => {
   const chosen = readSettings().folder;
   if (!chosen) throw new Error("No backup folder has been chosen.");
@@ -190,6 +192,11 @@ export const write = async (request: {
     throw new Error(explain(cause, chosen));
   }
 
+  // Only a literal `false` holds, and that is the safe direction to trust: a
+  // value that crossed IPC can at worst make this delete *less*. Whether a
+  // library has collapsed is the renderer's question (`autoExportRetention`),
+  // because this process does not know what a library is.
+  if (request.prune === false) return { fileName, pruned: 0 };
   return { fileName, pruned: await prune(chosen, keep) };
 };
 

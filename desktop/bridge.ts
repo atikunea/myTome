@@ -110,9 +110,10 @@ export interface BackupBridge {
 
   /**
    * Writes one export into the remembered folder, then deletes its own older
-   * files until `keep` remain. Rejects when no folder is set.
+   * files until `keep` remain — unless `prune` is `false`, which deletes
+   * nothing. Rejects when no folder is set.
    */
-  write(request: { bytes: Uint8Array; keep: number }): Promise<AutoExportWrite>;
+  write(request: { bytes: Uint8Array; keep: number; prune?: boolean }): Promise<AutoExportWrite>;
 }
 
 export interface AutoExportWrite {

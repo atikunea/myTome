@@ -30,6 +30,9 @@ import type { AutoExportWrite } from "./backupTransport";
  *   it makes the *next scheduled* write worth doing.
  * - **Whether a folder has been chosen at all.** It is off until then. No
  *   silent writing to disk, ever.
+ *
+ * Whether the write may also *delete* is a separate question, answered after
+ * the file exists by `autoExportRetention` — see the shrink guard below.
  */
 
 export interface AutoExportSettings {
@@ -71,6 +74,16 @@ export interface AutoExportState {
   /** The library's high-water mark as it stood then. */
   lastMark?: string;
   lastFileName?: string;
+  /**
+   * How big the library was at the last export the shrink guard trusted, in
+   * `librarySize` rows. Absent until the first export after this field
+   * existed.
+   */
+  baselineSize?: number;
+  /** The `librarySize` of the file written last — what accepting a shrink trusts. */
+  lastSize?: number;
+  /** When pruning was held because the library collapsed. Absent when it was not. */
+  heldSince?: string;
 }
 
 export type AutoExportDecision =
@@ -126,6 +139,74 @@ export const nextAutoExport = ({
   return { act: "write", because: "changed" };
 };
 
+/**
+ * How much library a backup file holds: one per tome, one per row in every
+ * table a tome carries, one per author profile, one for the goals row.
+ *
+ * Rows rather than bytes, because bytes are mostly base64 images, and deleting
+ * one cover would read as losing half a library. The tome's tables are counted
+ * by walking its arrays rather than by naming them, so a table added later is
+ * counted the day it exists and cannot become a place a loss hides.
+ */
+export const librarySize = (file: {
+  tomes: object[];
+  authors: unknown[];
+  goals?: unknown;
+}): number =>
+  file.tomes.reduce<number>(
+    (sum, entry) =>
+      sum +
+      1 +
+      Object.values(entry).reduce<number>(
+        (rows, value) => rows + (Array.isArray(value) ? value.length : 0),
+        0,
+      ),
+    0,
+  ) +
+  file.authors.length +
+  (file.goals ? 1 : 0);
+
+/**
+ * **The shrink guard.** A library that has suddenly lost most of itself is
+ * written, but deletes nothing.
+ *
+ * On 2026-12-18 a desktop library's database came back from a launch holding
+ * one partial tome out of six. That is a *change*, so `nextAutoExport` rightly
+ * wrote it — and retention then deleted the oldest good backup, and would have
+ * kept deleting one per interval until the folder held only copies of the
+ * damage. The folder of backups is the one copy of the library that does not
+ * share the database's fate; it must not follow the database down.
+ *
+ * So the file is still written (a smaller library may be exactly what the
+ * author meant, and the newest file is never the one at risk), but pruning is
+ * held, and **the baseline does not move while it is held**. That is the point
+ * of the baseline: if the shrunken size became the reference, the very next
+ * export would look ordinary and pruning would resume against the good files.
+ *
+ * It lets go when the library is back above the line — a restore does that by
+ * itself — or when the author says on `/backup` that they removed those tomes
+ * on purpose (`acceptAutoExportShrink`). A drop of fewer than
+ * `shrinkMinimumRows` never holds, so a small library losing one tome does not
+ * produce a warning the author has to clear by hand.
+ */
+export const shrinkRatio = 0.5;
+export const shrinkMinimumRows = 20;
+
+export const autoExportRetention = ({
+  now,
+  size,
+  state,
+}: {
+  now: string;
+  size: number;
+  state: AutoExportState;
+}): { prune: boolean; baselineSize: number; heldSince?: string } => {
+  const baseline = state.baselineSize ?? size;
+  const collapsed = size < baseline * shrinkRatio && baseline - size >= shrinkMinimumRows;
+  if (!collapsed) return { prune: true, baselineSize: size };
+  return { prune: false, baselineSize: baseline, heldSince: state.heldSince ?? now };
+};
+
 /** False on the web, where there is no folder to write to. See `backupTransport.ts`. */
 export const autoExportSupported = transport.supported;
 
@@ -170,6 +251,24 @@ export const saveAutoExportSettings = (settings: AutoExportSettings): AutoExport
 };
 
 export const autoExportState = (): AutoExportState => read<AutoExportState>(stateKey, {});
+
+/**
+ * The author's answer to a held prune: "I removed those myself." The library
+ * as last written becomes the baseline, so the next export prunes again —
+ * including the files that piled up while it was held.
+ *
+ * Nothing is deleted here. Deleting stays the job of a write, the one place
+ * that has just put a newer file on disk.
+ */
+export const acceptAutoExportShrink = (): void => {
+  const state = autoExportState();
+  persist(stateKey, {
+    ...state,
+    baselineSize: state.lastSize,
+    heldSince: undefined,
+  } satisfies AutoExportState);
+  announce();
+};
 
 export const autoExportFolder = () => transport.folder();
 
@@ -284,16 +383,28 @@ export const runAutoExport = async (
     }
 
     const file = await store.exportBackup();
+    const size = librarySize(file);
+    // `force` decides whether to write, never whether to delete: "Back up now"
+    // on a collapsed library must not be the click that prunes the good files.
+    const retention = autoExportRetention({ now, size, state: autoExportState() });
     const write = await transport.write({
       data: new Blob([JSON.stringify(file)], { type: "application/json" }),
       keep: settings.keep,
+      prune: retention.prune,
     });
 
     // Written only after the bytes landed. A failed export must leave the mark
     // where it was, or the next run would call a library it never exported
     // "unchanged" and skip it forever.
     const at = new Date().toISOString();
-    persist(stateKey, { lastExportAt: at, lastMark: mark, lastFileName: write.fileName });
+    persist(stateKey, {
+      lastExportAt: at,
+      lastMark: mark,
+      lastFileName: write.fileName,
+      lastSize: size,
+      baselineSize: retention.baselineSize,
+      heldSince: retention.heldSince,
+    } satisfies AutoExportState);
     paused = false;
     lastError = undefined;
     return { ran: true, write, at };
