@@ -3,6 +3,8 @@ import {
   autoExportLimits,
   clampAutoExportSettings,
   defaultAutoExportSettings,
+  autoExportRetention,
+  librarySize,
   libraryMark,
   nextAutoExport,
 } from "../autoExport";
@@ -179,5 +181,99 @@ describe("clampAutoExportSettings", () => {
       everyMinutes: autoExportLimits.everyMinutes.min,
       keep: autoExportLimits.keep.min,
     });
+  });
+});
+
+describe("librarySize", () => {
+  /** A tome entry with `n` rows in each of a few of its tables. */
+  const tome = (n: number) => ({
+    tome: {},
+    touchedAt: "",
+    elementTypes: Array(n).fill({}),
+    elements: Array(n).fill({}),
+    plotItems: Array(n).fill({}),
+  });
+
+  it("counts each tome and every row it carries", () => {
+    expect(librarySize({ tomes: [tome(2), tome(3)], authors: [] })).toBe(2 + 6 + 9);
+  });
+
+  it("counts author profiles and the goals row", () => {
+    expect(librarySize({ tomes: [], authors: [{}, {}], goals: {} })).toBe(3);
+  });
+
+  it("counts tables it has never heard of, so a new one cannot hide a loss", () => {
+    expect(librarySize({ tomes: [{ tome: {}, somethingNew: [{}, {}] }], authors: [] })).toBe(3);
+  });
+
+  it("is zero for an empty library", () => {
+    expect(librarySize({ tomes: [], authors: [] })).toBe(0);
+  });
+});
+
+describe("autoExportRetention", () => {
+  it("prunes and sets the baseline on the first export that knows a size", () => {
+    expect(autoExportRetention({ now: at(30), size: 400, state: exported() })).toEqual({
+      prune: true,
+      baselineSize: 400,
+    });
+  });
+
+  it("prunes and follows the library as it grows", () => {
+    expect(autoExportRetention({ now: at(30), size: 500, state: exported({ baselineSize: 400 }) })).toEqual({
+      prune: true,
+      baselineSize: 500,
+    });
+  });
+
+  it("prunes and follows an ordinary deletion", () => {
+    expect(autoExportRetention({ now: at(30), size: 300, state: exported({ baselineSize: 400 }) })).toEqual({
+      prune: true,
+      baselineSize: 300,
+    });
+  });
+
+  it("holds every older file when the library collapses", () => {
+    // The 2026-12-18 shape: six tomes and a few hundred rows down to one
+    // partial tome, written by the first export after the damage.
+    expect(autoExportRetention({ now: at(30), size: 25, state: exported({ baselineSize: 230 }) })).toEqual({
+      prune: false,
+      baselineSize: 230,
+      heldSince: at(30),
+    });
+  });
+
+  it("keeps holding on every later export, because the baseline did not move", () => {
+    // If the shrunken size became the baseline, the second export would look
+    // ordinary and pruning would eat the good files one interval at a time.
+    const held = exported({ baselineSize: 230, heldSince: "2026-09-20T11:00:00.000Z" });
+    expect(autoExportRetention({ now: at(30), size: 26, state: held })).toEqual({
+      prune: false,
+      baselineSize: 230,
+      heldSince: "2026-09-20T11:00:00.000Z",
+    });
+  });
+
+  it("lets go once the library is back, as after a restore", () => {
+    const held = exported({ baselineSize: 230, heldSince: "2026-09-20T11:00:00.000Z" });
+    expect(autoExportRetention({ now: at(30), size: 231, state: held })).toEqual({
+      prune: true,
+      baselineSize: 231,
+    });
+  });
+
+  it("does not hold a small library over a handful of deleted rows", () => {
+    // Half of twenty is ten rows: one deleted tome, not a disaster worth a
+    // warning that the author has to clear by hand.
+    expect(autoExportRetention({ now: at(30), size: 9, state: exported({ baselineSize: 20 }) })).toEqual({
+      prune: true,
+      baselineSize: 9,
+    });
+  });
+
+  it("holds when the whole library is gone", () => {
+    expect(autoExportRetention({ now: at(30), size: 1, state: exported({ baselineSize: 40 }) }).prune).toBe(
+      false,
+    );
   });
 });

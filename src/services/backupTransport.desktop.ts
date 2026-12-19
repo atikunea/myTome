@@ -48,8 +48,8 @@ export const transport: BackupTransport = {
 
   forgetFolder: () => ask(() => backup().forgetFolder()),
 
-  write: async ({ data, keep }) => {
+  write: async ({ data, keep, prune }) => {
     const bytes = new Uint8Array(await data.arrayBuffer());
-    return ask(() => backup().write({ bytes, keep }));
+    return ask(() => backup().write({ bytes, keep, prune }));
   },
 };

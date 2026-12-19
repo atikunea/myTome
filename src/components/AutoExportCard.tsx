@@ -14,6 +14,7 @@ import FolderIcon from "@mui/icons-material/Folder";
 import FolderOffIcon from "@mui/icons-material/FolderOff";
 import SaveAltIcon from "@mui/icons-material/SaveAlt";
 import {
+  acceptAutoExportShrink,
   autoExportError,
   autoExportFolder,
   autoExportSettings,
@@ -200,8 +201,32 @@ export function AutoExportCard() {
             so a day you don’t write costs no files. Once there are more than{" "}
             {settings.keep}, the oldest is deleted — and only ones myTome wrote
             itself. A backup you saved by hand in the same folder is never
-            touched.
+            touched. If your library suddenly loses most of what it held,
+            nothing is deleted at all until you say so.
           </Typography>
+
+          {state.heldSince ? (
+            /*
+             * Not a `confirmAction`: the answer deletes nothing by itself. It
+             * lets the next automatic backup tidy the folder, which is the
+             * ordinary rule resuming, not a destructive act of this button's.
+             */
+            <Alert
+              severity="warning"
+              sx={{ mt: 2 }}
+              action={
+                <Button color="inherit" size="small" onClick={acceptAutoExportShrink}>
+                  I removed them
+                </Button>
+              }
+            >
+              Since {new Date(state.heldSince).toLocaleString()}, your library has
+              held far less than it used to, so myTome has stopped deleting older
+              backups from this folder. If you didn’t remove those tomes yourself,
+              restore the newest backup from before then. If you did, tell myTome
+              and it will go back to keeping {settings.keep}.
+            </Alert>
+          ) : null}
 
           <Stack
             direction="row"
